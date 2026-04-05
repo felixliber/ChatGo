@@ -1,0 +1,13 @@
+database:
+  host: localhost
+  port: 3306
+  user: root
+  password: "your-password-here"
+  dbname: chatgo
+
+server:
+  port: 8080
+
+jwt:
+  secret: "your-secret-here"
+  expire_hours: 168
