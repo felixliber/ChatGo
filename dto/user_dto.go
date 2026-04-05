@@ -37,7 +37,7 @@ type LoginResp struct {
 }
 
 type UserInfo struct {
-	ID       uint   `json:"id"`
+	ID       int64  `json:"id"`
 	Username string `json:"username"`
 	Nickname string `json:"nickname"`
 	Avatar   string `json:"avatar"`

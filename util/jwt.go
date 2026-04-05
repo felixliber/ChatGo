@@ -9,12 +9,12 @@ import (
 )
 
 type Claims struct {
-	UserID uint `json:"user_id"`
+	UserID int64 `json:"user_id"`
 	jwt.RegisteredClaims
 }
 
 // GenerateToken 根据 userID 签发 JWT
-func GenerateToken(userID uint) (string, error) {
+func GenerateToken(userID int64) (string, error) {
 	secret := viper.GetString("jwt.secret")
 	expireHours := viper.GetInt("jwt.expire_hours")
 
@@ -31,7 +31,7 @@ func GenerateToken(userID uint) (string, error) {
 }
 
 // ParseToken 解析 JWT，返回 userID
-func ParseToken(tokenStr string) (uint, error) {
+func ParseToken(tokenStr string) (int64, error) {
 	secret := viper.GetString("jwt.secret")
 
 	token, err := jwt.ParseWithClaims(tokenStr, &Claims{}, func(t *jwt.Token) (interface{}, error) {

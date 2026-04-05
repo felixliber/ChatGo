@@ -18,7 +18,7 @@ func main() {
 	config.Init()
 
 	// 自动建表
-	if err := config.DB.AutoMigrate(&model.User{}); err != nil {
+	if err := config.DB.AutoMigrate(&model.User{}, &model.Message{}); err != nil {
 		log.Fatalf("自动建表失败: %v", err)
 	}
 
@@ -26,9 +26,11 @@ func main() {
 	userDAO := dao.NewUserDAO(config.DB)
 	userService := service.NewUserService(userDAO)
 	userHandler := handler.NewUserHandler(userService)
+	wsHandler := &handler.WsHandler{}
 
 	// 启动服务
-	r := router.Setup(userHandler)
+	r := router.Setup(userHandler, wsHandler)
+
 	port := viper.GetInt("server.port")
 	log.Printf("服务启动在 :%d", port)
 	if err := r.Run(fmt.Sprintf(":%d", port)); err != nil {
