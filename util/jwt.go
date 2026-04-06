@@ -2,8 +2,11 @@ package util
 
 import (
 	"fmt"
+	"net/http"
+	"strings"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/spf13/viper"
 )
@@ -47,4 +50,24 @@ func ParseToken(tokenStr string) (int64, error) {
 	}
 
 	return claims.UserID, nil
+}
+
+// JWTMiddleware 从 Authorization Header 解析 JWT 并注入 user_id
+func JWTMiddleware() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		authHeader := c.GetHeader("Authorization")
+		if authHeader == "" {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"msg": "缺少token"})
+			return
+		}
+		// 格式：Bearer <token>
+		tokenStr := strings.TrimPrefix(authHeader, "Bearer ")
+		userID, err := ParseToken(tokenStr)
+		if err != nil {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"msg": "token无效"})
+			return
+		}
+		c.Set("user_id", userID)
+		c.Next()
+	}
 }

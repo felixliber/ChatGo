@@ -14,7 +14,16 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-type WsHandler struct{}
+// WsHandler WebSocket 处理器，持有消息和会话的 DAO
+type WsHandler struct {
+	msgDAO  *dao.MessageDAO
+	convDAO *dao.ConversationDAO
+}
+
+// NewWsHandler 构造函数，注入 DAO 依赖
+func NewWsHandler(msgDAO *dao.MessageDAO, convDAO *dao.ConversationDAO) *WsHandler {
+	return &WsHandler{msgDAO: msgDAO, convDAO: convDAO}
+}
 
 var upgrader = websocket.Upgrader{
 	CheckOrigin: func(r *http.Request) bool {
@@ -22,7 +31,7 @@ var upgrader = websocket.Upgrader{
 	},
 }
 
-// Handle 处理 WebSocket 连接
+// Handle 处理 WebSocket 连接(最耦合的一处，后边看看要不要改)
 func (h *WsHandler) Handle(c *gin.Context) {
 	// 1. 从 URL query 参数中取 token
 	token := c.Query("token")
@@ -52,7 +61,7 @@ func (h *WsHandler) Handle(c *gin.Context) {
 	log.Printf("用户 %d 已上线", userID)
 
 	// 5. 推送离线消息
-	pushOfflineMessages(userID, conn)
+	h.pushOfflineMessages(userID, conn)
 
 	// 6. 消息读取循环
 	for {
@@ -69,7 +78,7 @@ func (h *WsHandler) Handle(c *gin.Context) {
 		}
 
 		// 查找或创建私聊会话
-		conv, err := findOrCreateConversation(userID, incoming.ToUserID)
+		conv, err := h.findOrCreateConversation(userID, incoming.ToUserID)
 		if err != nil {
 			log.Printf("查找/创建会话失败: %v", err)
 			continue
@@ -81,7 +90,7 @@ func (h *WsHandler) Handle(c *gin.Context) {
 			FromUserID:     userID,
 			Content:        incoming.Content,
 		}
-		if err := dao.CreateMessage(msg); err != nil {
+		if err := h.msgDAO.CreateMessage(msg); err != nil {
 			log.Printf("消息存库失败: %v", err)
 			continue
 		}
@@ -99,24 +108,24 @@ func (h *WsHandler) Handle(c *gin.Context) {
 				log.Printf("转发消息给用户 %d 失败: %v", incoming.ToUserID, err)
 			}
 			// 对方在线收到了，更新对方的阅读进度
-			_ = dao.UpdateLastAck(conv.ID, incoming.ToUserID, msg.ID)
+			_ = h.convDAO.UpdateLastAck(conv.ID, incoming.ToUserID, msg.ID)
 		}
 
 		// 更新自己的阅读进度
-		_ = dao.UpdateLastAck(conv.ID, userID, msg.ID)
+		_ = h.convDAO.UpdateLastAck(conv.ID, userID, msg.ID)
 	}
 }
 
 // pushOfflineMessages 推送用户的离线消息
-func pushOfflineMessages(userID int64, conn *websocket.Conn) {
-	members, err := dao.GetMembersByUser(userID)
+func (h *WsHandler) pushOfflineMessages(userID int64, conn *websocket.Conn) {
+	members, err := h.convDAO.GetMembersByUser(userID)
 	if err != nil {
 		log.Printf("查询用户 %d 的会话失败: %v", userID, err)
 		return
 	}
 
 	for _, m := range members {
-		messages, err := dao.GetAfter(m.ConversationID, m.LastAckMsgID)
+		messages, err := h.msgDAO.GetAfter(m.ConversationID, m.LastAckMsgID)
 		if err != nil {
 			log.Printf("查询会话 %d 离线消息失败: %v", m.ConversationID, err)
 			continue
@@ -139,13 +148,13 @@ func pushOfflineMessages(userID int64, conn *websocket.Conn) {
 			lastMsgID = msg.ID
 		}
 
-		_ = dao.UpdateLastAck(m.ConversationID, userID, lastMsgID)
+		_ = h.convDAO.UpdateLastAck(m.ConversationID, userID, lastMsgID)
 	}
 }
 
 // findOrCreateConversation 查找或创建两个用户之间的私聊会话
-func findOrCreateConversation(userA, userB int64) (*model.Conversation, error) {
-	conv, err := dao.FindPrivate(userA, userB)
+func (h *WsHandler) findOrCreateConversation(userA, userB int64) (*model.Conversation, error) {
+	conv, err := h.convDAO.FindPrivate(userA, userB)
 	if err == nil {
 		return conv, nil
 	}
@@ -155,7 +164,7 @@ func findOrCreateConversation(userA, userB int64) (*model.Conversation, error) {
 		{UserID: userA},
 		{UserID: userB},
 	}
-	if err := dao.CreateWithMembers(newConv, members); err != nil {
+	if err := h.convDAO.CreateWithMembers(newConv, members); err != nil {
 		return nil, err
 	}
 	return newConv, nil
