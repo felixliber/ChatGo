@@ -13,3 +13,7 @@ chatgo
 *.log
 
 test.html
+/test
+
+CLAUDE.md
+.claude/
