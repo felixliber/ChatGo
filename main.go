@@ -18,7 +18,7 @@ func main() {
 	config.Init()
 
 	// 自动建表
-	if err := config.DB.AutoMigrate(&model.User{}, &model.Message{}); err != nil {
+	if err := config.DB.AutoMigrate(&model.User{}, &model.Message{}, &model.Conversation{}, &model.ConversationMember{}); err != nil {
 		log.Fatalf("自动建表失败: %v", err)
 	}
 
