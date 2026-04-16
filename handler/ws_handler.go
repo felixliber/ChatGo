@@ -7,8 +7,10 @@ import (
 	"ChatGo/util"
 	"ChatGo/ws"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net/http"
+	"sync"
 
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
@@ -16,13 +18,21 @@ import (
 
 // WsHandler WebSocket 处理器，持有消息和会话的 DAO
 type WsHandler struct {
-	msgDAO  *dao.MessageDAO
-	convDAO *dao.ConversationDAO
+	msgDAO    *dao.MessageDAO
+	convDAO   *dao.ConversationDAO
+	redisDAO  *dao.RedisDAO
+	convCache map[string]int64
+	cacheMu   sync.RWMutex
 }
 
 // NewWsHandler 构造函数，注入 DAO 依赖
-func NewWsHandler(msgDAO *dao.MessageDAO, convDAO *dao.ConversationDAO) *WsHandler {
-	return &WsHandler{msgDAO: msgDAO, convDAO: convDAO}
+func NewWsHandler(msgDAO *dao.MessageDAO, convDAO *dao.ConversationDAO, redisDAO *dao.RedisDAO) *WsHandler {
+	return &WsHandler{
+		msgDAO:    msgDAO,
+		convDAO:   convDAO,
+		redisDAO:  redisDAO,
+		convCache: make(map[string]int64), // 加这行
+	}
 }
 
 var upgrader = websocket.Upgrader{
@@ -84,14 +94,14 @@ func (h *WsHandler) Handle(c *gin.Context) {
 			continue
 		}
 
-		// 存库
-		msg := &model.Message{
+		// 存入redis缓冲队列
+		msg := model.Message{
 			ConversationID: conv.ID,
 			FromUserID:     userID,
 			Content:        incoming.Content,
 		}
-		if err := h.msgDAO.CreateMessage(msg); err != nil {
-			log.Printf("消息存库失败: %v", err)
+		if err := h.redisDAO.PushMessage(c.Request.Context(), msg); err != nil {
+			log.Printf("消息入队失败: %v", err)
 			continue
 		}
 
@@ -100,6 +110,7 @@ func (h *WsHandler) Handle(c *gin.Context) {
 			FromUserID: userID,
 			Content:    incoming.Content,
 			CreatedAt:  msg.CreatedAt,
+			SentAt:     incoming.SentAt, // 透传发送方时间戳
 		}
 
 		// 查对方是否在线，在线就转发
@@ -154,18 +165,40 @@ func (h *WsHandler) pushOfflineMessages(userID int64, conn *websocket.Conn) {
 
 // findOrCreateConversation 查找或创建两个用户之间的私聊会话
 func (h *WsHandler) findOrCreateConversation(userA, userB int64) (*model.Conversation, error) {
-	conv, err := h.convDAO.FindPrivate(userA, userB)
-	if err == nil {
-		return conv, nil
+	// 构造缓存key，小ID在前保证双向命中
+	var key string
+	if userA < userB {
+		key = fmt.Sprintf("%d_%d", userA, userB)
+	} else {
+		key = fmt.Sprintf("%d_%d", userB, userA)
 	}
 
-	newConv := &model.Conversation{Type: model.ConversationPrivate}
-	members := []model.ConversationMember{
-		{UserID: userA},
-		{UserID: userB},
+	// 先查缓存
+	h.cacheMu.RLock()
+	convID, ok := h.convCache[key]
+	h.cacheMu.RUnlock()
+	if ok {
+		return &model.Conversation{ID: convID}, nil
 	}
-	if err := h.convDAO.CreateWithMembers(newConv, members); err != nil {
-		return nil, err
+
+	// 缓存miss，走MySQL
+	conv, err := h.convDAO.FindPrivate(userA, userB)
+	if err != nil {
+		newConv := &model.Conversation{Type: model.ConversationPrivate}
+		members := []model.ConversationMember{
+			{UserID: userA},
+			{UserID: userB},
+		}
+		if err := h.convDAO.CreateWithMembers(newConv, members); err != nil {
+			return nil, err
+		}
+		conv = newConv
 	}
-	return newConv, nil
+
+	// 写入缓存
+	h.cacheMu.Lock()
+	h.convCache[key] = conv.ID
+	h.cacheMu.Unlock()
+
+	return conv, nil
 }

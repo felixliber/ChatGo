@@ -29,3 +29,8 @@ func (d *MessageDAO) GetAfter(conversationID, lastAckMsgID int64) ([]model.Messa
 		Find(&messages).Error
 	return messages, err
 }
+
+// BatchCreate 批量写入消息
+func (d *MessageDAO) BatchCreate(msgs []model.Message) error {
+	return d.db.Create(&msgs).Error
+}

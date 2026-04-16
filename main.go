@@ -7,6 +7,8 @@ import (
 	"ChatGo/model"
 	"ChatGo/router"
 	"ChatGo/service"
+	"ChatGo/util"
+	"ChatGo/worker"
 	"fmt"
 	"log"
 
@@ -16,6 +18,7 @@ import (
 func main() {
 	// 初始化配置和数据库
 	config.Init()
+	util.InitSnowflake()
 
 	// 自动建表
 	if err := config.DB.AutoMigrate(&model.User{}, &model.Message{}, &model.Conversation{}, &model.Group{}, &model.GroupMember{}, &model.GroupMessage{}); err != nil {
@@ -26,17 +29,22 @@ func main() {
 	userDAO := dao.NewUserDAO(config.DB)
 	msgDAO := dao.NewMessageDAO(config.DB)
 	convDAO := dao.NewConversationDAO(config.DB)
-	groupDAO := dao.NewGroupDAO(config.DB) // 新增
+	groupDAO := dao.NewGroupDAO(config.DB)
+	redisDAO := dao.NewRedisDAO(config.RDB)
 
 	userService := service.NewUserService(userDAO)
-	groupService := service.NewGroupService(groupDAO) // 新增
+	groupService := service.NewGroupService(groupDAO)
 
 	userHandler := handler.NewUserHandler(userService)
-	wsHandler := handler.NewWsHandler(msgDAO, convDAO)
-	groupHandler := handler.NewGroupHandler(groupService) // 新增
+	wsHandler := handler.NewWsHandler(msgDAO, convDAO, redisDAO)
+	groupHandler := handler.NewGroupHandler(groupService)
+
+	// 启动Worker
+	w := worker.NewMessageWorker(redisDAO, msgDAO)
+	go w.Start()
 
 	// 启动服务
-	r := router.Setup(userHandler, wsHandler, groupHandler) // 新增参数
+	r := router.Setup(userHandler, wsHandler, groupHandler)
 
 	port := viper.GetInt("server.port")
 	log.Printf("服务启动在 :%d", port)
