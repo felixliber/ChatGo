@@ -160,6 +160,3 @@ Group messages are fetched via HTTP polling using cursor-based pagination (`last
 
 Open `test/test.html` in a browser after starting the server for a UI that covers all endpoints.
 
-## License
-
-MIT
