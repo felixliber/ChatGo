@@ -13,7 +13,6 @@ chatgo
 *.log
 
 /test
-test/
 
 CLAUDE.md
 .claude/
